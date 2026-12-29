@@ -1,0 +1,516 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Adventure Text Writer</title>
+<style>
+:root{color-scheme:light dark;--bg:#eceef3;--panel:#fff;--line:#d3d7e2;--fg:#1a1f2e;--dim:#687087;--field:#f7f8fb;--accent:#3550c8;--scr:#1b2a6b;--ink:#e8ecff}
+@media(prefers-color-scheme:dark){:root{--bg:#12151e;--panel:#1a1e2a;--line:#2e3446;--fg:#e4e7f0;--dim:#929ab0;--field:#222737;--accent:#6d86f0}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.4 system-ui,sans-serif}
+header{flex-wrap:wrap;display:flex;align-items:center;gap:4px;padding:3px 8px;background:var(--panel);border-bottom:1px solid var(--line)}
+h1{font-size:14px;margin:0;margin-right:auto}
+h2,legend{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--dim);margin:0 0 3px;padding:0}
+h3{font-size:14px}
+button,input,select,textarea{font:inherit;color:inherit;background:var(--field);border:1px solid var(--line);border-radius:0;padding:2px 6px}
+button{cursor:pointer}button:hover{border-color:var(--accent)}
+input[type=checkbox]{accent-color:var(--accent)}
+input[type=number]{width:5em}
+textarea,pre,code{font-family:ui-monospace,Consolas,monospace}
+textarea{display:block;width:100%;resize:vertical;font-size:13px;margin-top:2px}
+details{padding:2px 8px;background:var(--panel);border-bottom:1px solid var(--line)}
+details>*{max-width:75ch}
+.app{display:grid;grid-template-columns:150px minmax(0,1fr) minmax(340px,max-content);align-items:start}
+.card{border-bottom:1px solid var(--line);padding:6px 8px;margin:0;min-width:0}
+nav.card{border:0;border-right:1px solid var(--line);align-self:stretch;padding:6px 4px}
+main{border-right:1px solid var(--line)}
+.app>section,main{align-self:stretch}
+.row{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+nav button{display:block;width:100%;text-align:left;border-color:transparent;background:none;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+nav .room{margin-top:2px;font-weight:600}
+nav .room[aria-current]{background:var(--accent);color:#fff}
+nav .child{padding:1px 0 1px 10px;font-size:12px;color:var(--fg)}
+nav .child::before{display:inline-block;width:3.6em;margin-right:6px;text-align:center;font:700 9px/14px system-ui,sans-serif;letter-spacing:.06em;color:#111}
+nav .item::before{content:"ITEM";background:#e6b450}
+nav .exit::before{content:"EXIT";background:#5fc9a8}
+#add{margin-top:6px;border:1px dashed var(--line)}
+#name{flex:1;font-size:14px;font-weight:600}
+#src{height:42vh;min-height:220px}
+#items{height:6em}
+.exits{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.exits textarea{height:5em}
+.hint{color:var(--dim);font-size:12px;margin:0}
+#toggles>div{display:flex;flex-wrap:wrap;gap:0 10px;margin-top:3px;color:var(--dim)}
+#toggles>div:empty{display:none}
+#toggles label{color:var(--fg)}
+/* long names must not widen the preview column */
+#toggles,#warn{width:0;min-width:100%}
+#toggles label{max-width:100%;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#warn{color:#e5533d;font-weight:600;overflow-wrap:anywhere}
+#warn:not(:empty){margin-bottom:4px}
+pre{background:var(--scr);color:var(--ink);border-radius:0;padding:6px;overflow:auto;font-size:14px;line-height:1.25}
+fieldset{border:0;border-bottom:1px solid var(--line)}
+fieldset div{margin-bottom:3px}
+@media(max-width:1000px){.app{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+<header>
+  <h1>Adventure Text Writer</h1>
+  <span id="status" class="hint"></span>
+  <button id="save">Save to file</button><button id="load">Load file</button>
+  <input id="file" type="file" accept=".txt,.json" hidden>
+</header>
+<details>
+<summary><b>Instructions</b></summary>
+<h3>Writing</h3>
+<ul>
+<li>Each source line starts a new screen line. Type a paragraph as one long line and it wraps to the column width. Blank lines are kept, except at the top of a page.</li>
+<li><code>---</code> on its own line forces a new page. Otherwise pages break between sentences when at least 60% full, or between words.</li>
+<li>Curly quotes, dashes and ellipses become plain ASCII.</li>
+</ul>
+<h3>Short and long descriptions</h3>
+<p><code>@short ... @end</code> shows in both modes. <code>@long ... @end</code> shows only in Long. Put the short block first. Lines outside both always show.</p>
+<h3>Rooms, exits and saving</h3>
+<ul>
+<li>Each room has its own prose, items, item checkboxes and exits. Flags are shared by all rooms.</li>
+<li>Exit text supports <code>{flag}</code> and <code>@if</code> blocks. Exits are listed north, south, east, west where you put <code>@exits</code>, or at the end if you don't.</li>
+<li><code>@exitref north</code> (or <code>N</code>, <code>S</code>, <code>E</code>, <code>W</code>) inserts that exit's text at that point in the prose, even mid-sentence. Its conditions apply, and its lines are joined. That exit is then left out of the list at the end.</li>
+<li><code>@itemref lamp</code> inserts that item's text at that point in the prose, if the item is visible. Names are case-sensitive. A referenced item is left out of <code>@items</code>.</li>
+<li>Tick an item under Inventory to mean the player is carrying it. Test it with <code>has_TORCH</code> or <code>!has_TORCH</code>, in any room. A carried item no longer appears in any room. Items with the same name count as the same object. Don't start flag names with <code>has_</code>.</li>
+<li>Work is autosaved in this browser as you type. Save to file downloads every room, flag and setting as a text file; Load file replaces everything with that file.</li>
+<li>Preview and Copy cover the current room.</li>
+</ul>
+<h3>Flags and conditions</h3>
+<ul>
+<li><code>{lit} The room is bright.</code> shows one line if the flag is on.</li>
+<li><code>@if lit</code>, optional <code>@else</code>, then <code>@end</code> controls a block. Blocks can be nested.</li>
+<li><code>!lit</code> means off. <code>lit &amp; !open</code> means both must be true. There is no "or".</li>
+<li>Part of a line: <code>The door is [[open:open|closed]].</code> The part after <code>|</code> is optional. For an added phrase, try <code>A cave[[lit:, glowing faintly]].</code> Don't nest these or use <code>]</code> or <code>|</code> in the text.</li>
+<li>Flag names use letters, digits and underscores. A checkbox appears for each one.</li>
+</ul>
+<h3>Items</h3>
+<ul>
+<li>One per line in the item box: <code>name: text</code> or <code>name [condition]: text</code>.</li>
+<li><code>@items</code> on its own line lists the text of every visible item.</li>
+<li>An item is visible if its "Items here" box is checked and its condition is true. You can use item names in conditions, such as <code>{lamp}</code>. Don't give a flag and an item the same name.</li>
+</ul>
+<h3>Output</h3>
+<ul>
+<li>Columns and Rows set the screen size. Prompt is added to every page except the last; leave it empty for none.</li>
+<li>For <code>.BYTE</code> output, Line end and Page end are hex bytes. An empty Line end pads rows with spaces. An empty Page end adds nothing.</li>
+<li>Copy gives one page; Copy all pages gives everything. Only what is currently shown gets exported.</li>
+<li>Browser storage can be cleared, so use Save to file for important work.</li>
+</ul>
+</details>
+<div class="app">
+<nav class="card" aria-label="Rooms">
+  <h2>Rooms</h2>
+  <div id="room"></div>
+  <button id="add">+ New room</button>
+</nav>
+<main style="min-width:0">
+  <div class="card row"><input id="name" aria-label="Room name"><button id="del">Delete room</button></div>
+  <div class="card"><h2>Description</h2><textarea id="src" placeholder="Prose.
+@short ... @end    shown in both Short and Long
+@long ... @end     added in Long only
+@if flag ... @else ... @end
+{!flag} one conditional line
+@items             list the visible items here
+--- forces a new page"></textarea></div>
+  <div class="card"><h2>Items</h2><p class="hint">One per line: <code>name [condition]: text</code></p>
+  <textarea id="items" aria-label="Items" placeholder="lamp: A brass lamp sits here."></textarea></div>
+  <div class="card"><h2>Exits</h2><div class="exits"><label>North<textarea id="x_north"></textarea></label><label>South<textarea id="x_south"></textarea></label><label>East<textarea id="x_east"></textarea></label><label>West<textarea id="x_west"></textarea></label></div></div>
+</main>
+<section style="min-width:0">
+  <div class="card">
+    <h2>Game state</h2>
+    <label>Description <select id="len"><option value="long">Long</option><option value="short">Short</option></select></label>
+    <div id="toggles"></div>
+  </div>
+  <div class="card">
+    <div class="row" style="margin-bottom:6px"><select aria-label="Copy as" id="fmt">
+    <option value="asm">.BYTE directives</option>
+    <option value="plain">Plain text</option>
+    <option value="padded">Space-padded rows</option>
+    <option value="c">C array</option>
+    <option value="py">Python list</option>
+  </select><button id="all">Copy all pages</button><span id="count" class="hint"></span></div>
+    <div id="warn" role="alert"></div>
+    <div id="out"></div>
+  </div>
+  <fieldset class="card"><legend>Settings</legend>
+    <div class="row"><label>Columns <input id="cols" type="number" value="40" min="10" max="200"></label><label>Rows <input id="rows" type="number" value="20" min="3" max="100"></label></div>
+    <div class="row"><label>Line end $<input id="eol" value="0D" size="2" maxlength="2"></label><label>Page end $<input id="eop" value="00" size="2" maxlength="2"></label></div>
+    <label>Prompt <input id="more" value="[MORE]" size="10"></label>
+  </fieldset>
+</section>
+</div>
+<script>
+const $ = id => document.getElementById(id);
+
+// Swap characters that retro machines usually can't print
+const clean = s => s.replace(/[‘’]/g,"'").replace(/[“”]/g,'"')
+  .replace(/—/g,'--').replace(/–/g,'-').replace(/…/g,'...').replace(/\t/g,'  ');
+
+function wrap(text, w){
+  const lines = []; let line = '';
+  for (let word of text.split(/\s+/).filter(Boolean)){
+    if (line && line.length + 1 + word.length <= w){ line += ' ' + word; continue; }
+    if (line) lines.push(line);
+    while (word.length > w){ lines.push(word.slice(0,w-1) + '-'); word = word.slice(w-1); }
+    line = word;
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+function paginate(text, w, h){
+  const pages = []; let page = [];
+  const flush = () => {
+    while (page.length && !page[page.length-1]) page.pop();
+    if (page.length) pages.push(page);
+    page = [];
+  };
+  for (const raw of clean(text).split('\n')){
+    if (raw.trim() === '---'){ flush(); continue; }
+    if (!raw.trim()){ if (page.length && page.length < h) page.push(''); continue; }
+    const indent = raw.match(/^ */)[0].slice(0, w-5);
+    const fit = s => wrap(s, w - indent.length).map(l => indent + l);
+    const sentences = raw.trim().match(/.*?[.!?]+["')\]]*(?=\s|$)|.+$/g);
+    let cur = '';   // part of this paragraph already on the current page
+    const commit = () => { if (cur) page.push(...fit(cur)); cur = ''; };
+    const fits = s => page.length + fit(s).length <= h;
+    const newPage = () => { commit(); flush(); };
+    for (const sentence of sentences){
+      const s = sentence.trim();
+      const joined = cur ? cur + ' ' + s : s;
+      if (fits(joined)){ cur = joined; continue; }
+      // Break between sentences if the page is at least 60% full
+      const used = page.length + (cur ? fit(cur).length : 0);
+      if (used >= h * 0.6){ newPage(); if (fits(s)){ cur = s; continue; } }
+      // Otherwise split the sentence between words
+      for (const word of s.split(/\s+/)){
+        const next = cur ? cur + ' ' + word : word;
+        if (fits(next)) cur = next;
+        else { newPage(); cur = word; }
+      }
+      // A single enormous word can exceed a whole page
+      while (fit(cur).length > h){
+        const l = wrap(cur, w - indent.length);
+        pages.push(l.splice(0,h).map(x => indent + x));
+        cur = l.join(' ');
+      }
+    }
+    commit();
+  }
+  flush();
+  return pages;
+}
+
+const hex = n => '$' + n.toString(16).toUpperCase().padStart(2,'0');
+
+// One or more .BYTE lines per screen row, 16 bytes max each.
+// With no line-end byte, rows are space-padded to full width instead.
+function asm(page, w){
+  const byte = id => /^[0-9a-f]{1,2}$/i.test($(id).value) ? parseInt($(id).value,16) : null;
+  const eol = byte('eol'), eop = byte('eop'), out = [];
+  page.forEach((line, i) => {
+    const b = [...(eol === null ? line.padEnd(w) : line)]
+      .map(c => c.charCodeAt(0) >= 32 && c.charCodeAt(0) < 127 ? c.charCodeAt(0) : 63);
+    if (eol !== null) b.push(eol);
+    if (eop !== null && i === page.length-1) b.push(eop);
+    for (let j = 0; j < b.length; j += 16)
+      out.push('.BYTE ' + b.slice(j, j+16).map(hex).join(', '));
+  });
+  return out.join('\n');
+}
+
+function format(pages, w){
+  const f = $('fmt').value;
+  if (f === 'plain') return pages.map(p => p.join('\n')).join('\n\n');
+  if (f === 'padded') return pages.map(p => p.map(l => l.padEnd(w)).join('\n')).join('\n');
+  if (f === 'asm') return pages.map(p => asm(p, w)).join('\n\n');
+  const q = l => JSON.stringify(l);
+  if (f === 'c') return pages.map(p => '{\n' + p.map(l => '    ' + q(l)).join(',\n') + '\n}').join(',\n');
+  return pages.map(p => '[\n' + p.map(l => '    ' + q(l) + ',').join('\n') + '\n]').join(',\n');
+}
+
+async function copy(text, btn){
+  const old = btn.textContent;
+  try { await navigator.clipboard.writeText(text); }
+  catch {
+    const t = document.createElement('textarea');
+    t.value = text; document.body.append(t); t.select();
+    const ok = document.execCommand('copy'); t.remove();
+    if (!ok) return void (btn.textContent = 'Copy failed');
+  }
+  btn.textContent = 'Copied';
+  setTimeout(() => btn.textContent = old, 900);
+}
+
+const DIRS = ['north','south','east','west'];
+const SETTINGS = ['cols','rows','more','fmt','eol','eop','len'];
+const KEY = 'advwrap-v2';
+const newRoom = name => ({name, src:'', items:'', exits:{}, off:{}});
+let state = {rooms:[newRoom('Room 1')], cur:0, flags:{}, inv:{}, settings:{}};
+let canSave = true, shownToggles = '';
+const room = () => state.rooms[state.cur];
+
+function parseItems(text, warn = []){
+  const items = new Map();
+  for (const l of text.split('\n')){
+    if (!l.trim()) continue;
+    const m = l.match(/^\s*(\w+)\s*(?:\[([^\]]*)\])?\s*:\s*(.*)$/);
+    if (m) items.set(m[1], {cond:m[2] || '', text:m[3]});
+    else warn.push('Bad item line: ' + l);
+  }
+  return items;
+}
+
+// Every flag and possible inventory item, from all rooms
+function allNames(){
+  const flags = new Set(), inv = new Set();
+  for (const r of state.rooms){
+    const items = parseItems(r.items);
+    const add = c => c.split('&').map(t => t.replace('!','').trim())
+      .filter(n => n && !items.has(n))
+      .forEach(n => n.startsWith('has_') ? inv.add(n.slice(4)) : flags.add(n));
+    items.forEach((_, n) => inv.add(n));
+    for (const text of [r.src, ...DIRS.map(d => r.exits[d] || '')])
+      for (const m of text.matchAll(/^\s*(?:@if[ \t]+(.+)|\{([^}\n]*)\})/gm)) add(m[1] || m[2]);
+    for (const text of [r.src, r.items, ...DIRS.map(d => r.exits[d] || '')])
+      for (const m of text.matchAll(/\[\[([^:\]]+):/g)) add(m[1]);
+    items.forEach(it => add(it.cond));
+  }
+  return {flags: [...flags].sort(), inv: [...inv].sort()};
+}
+
+// Applies flags, items, exits and short/long to the current room
+function build(){
+  const r = room(), warn = [], items = parseItems(r.items, warn);
+  const test = (cond, seen = new Set()) => cond.split('&').map(t => t.trim()).filter(Boolean).every(t => {
+    const not = t[0] === '!', name = not ? t.slice(1).trim() : t;
+    const v = name.startsWith('has_') ? !!state.inv[name.slice(4)]
+      : items.has(name)
+      ? !r.off[name] && !state.inv[name] && !seen.has(name) && test(items.get(name).cond, new Set([...seen, name]))
+      : !!state.flags[name];
+    return v !== not;
+  });
+  // [[cond:text]] or [[cond:text|other text]] inside a line
+  const inline = l => l.replace(/\[\[([^:\]]+): ?([^\]]*)\]\]/g, (_, c, body) => {
+    const [yes, no = ''] = body.split(/ ?\| ?/);
+    return test(c) ? yes : no;
+  });
+  let exitsPlaced = false;
+  const used = new Set();   // exits already placed with @exitref
+  const MARK = '\u0000';     // where @exits goes, filled in at the end
+  const placed = new Set(), ITEMS = '\u0001';   // same for items
+  const filter = (text, where) => {
+    const stack = [], out = [];
+    for (let line of text.split('\n')){
+      const t = line.trim();
+      let m;
+      if ((m = t.match(/^@if\s+(.+)$/))) stack.push({v:test(m[1])});
+      else if (t === '@long' || t === '@short') stack.push({v:t === '@short' || $('len').value === 'long'});
+      else if (t === '@else' && stack.length) stack[stack.length-1].v = !stack[stack.length-1].v;
+      else if (t === '@end' && stack.length) stack.pop();
+      else {
+        if ((m = line.match(/^\s*\{([^}]*)\}\s?(.*)$/))){
+          if (!test(m[1])) continue;
+          line = m[2];
+        }
+        if (!stack.every(b => b.v)) continue;
+        const blank = !line.trim();
+        if (where === 'prose')
+          line = line.replace(/@exitref[ \t]+(north|south|east|west|[nsew])\b/gi, (_, x) => {
+            const d = DIRS.find(n => n[0] === x[0].toLowerCase());
+            used.add(d);
+            return filter(r.exits[d] || '', d + ' exit').map(l => l.trim()).filter(Boolean).join(' ');
+          });
+        if (where === 'prose')
+          line = line.replace(/@itemref[ \t]+(\w+)/gi, (_, n) => {
+            if (!items.has(n)){ warn.push('No item called ' + n + ' in this room'); return ''; }
+            placed.add(n);
+            return test(n) ? inline(items.get(n).text) : '';
+          });
+        if (!blank && !line.trim()) continue;
+        const tag = line.trim();
+        if (tag === '@items' && where === 'prose')
+          out.push(ITEMS);
+        else if (tag === '@exits' && where === 'prose'){ out.push(MARK); exitsPlaced = true; }
+        else {
+          if (tag.startsWith('@')) warn.push(where + ': unknown or unmatched ' + tag);
+          const done = inline(line);
+          if (done.includes('[[')) warn.push(where + ': check [[ ]] syntax');
+          if (done.trim() || !line.trim()) out.push(done);
+        }
+      }
+    }
+    if (stack.length) warn.push(where + ': missing @end');
+    return out;
+  };
+  const exits = () => DIRS.flatMap(d => r.exits[d] && !used.has(d) ? filter(r.exits[d], d + ' exit') : []);
+  let out = filter(r.src, 'prose');
+  if (!exitsPlaced) out.push(MARK);
+  const rest = exits();
+  const listed = [...items].filter(([n]) => !placed.has(n) && test(n)).map(([, it]) => inline(it.text));
+  out = out.flatMap(l => l === MARK ? rest : l === ITEMS ? listed : [l]);
+  $('warn').textContent = warn.join(' | ');
+  drawToggles(allNames(), [...items.keys()]);
+  return out.join('\n');
+}
+
+function drawToggles({flags, inv}, items){
+  const key = JSON.stringify([state.cur, flags, inv, items]);
+  if (key === shownToggles) return;
+  shownToggles = key;
+  const group = (title, names, checked, set) => {
+    const d = document.createElement('div');
+    if (names.length) d.append(title + ': ');
+    for (const n of names){
+      const l = document.createElement('label'), c = document.createElement('input');
+      c.type = 'checkbox'; c.checked = checked(n);
+      c.oninput = () => set(n, c.checked);
+      l.title = n;
+      l.append(c, ' ' + n); d.append(l);
+    }
+    return d;
+  };
+  $('toggles').replaceChildren(
+    group('Flags (all rooms)', flags, n => !!state.flags[n], (n,v) => state.flags[n] = v),
+    group('Inventory (all rooms)', inv, n => !!state.inv[n], (n,v) => state.inv[n] = v),
+    group('Items here', items, n => !room().off[n], (n,v) => room().off[n] = !v));
+}
+
+let pages = [], width = 40;
+function render(){
+  width = Math.max(10, +$('cols').value || 40);
+  const height = Math.max(3, +$('rows').value || 20);
+  const more = $('more').value.slice(0, width);
+  pages = paginate(build(), width, height - (more ? 1 : 0));
+  if (more) pages.slice(0,-1).forEach(p => p.push(more));
+  $('count').textContent = pages.length + (pages.length === 1 ? ' page' : ' pages');
+  $('out').replaceChildren(...(pages.length ? pages : [[]]).map((p,i) => {
+    const d = document.createElement('div'), b = document.createElement('button'), pre = document.createElement('pre');
+    const span = t => Object.assign(document.createElement('span'), {textContent:t});
+    d.style.cssText = 'display:flex;justify-content:space-between;align-items:center';
+    const left = span(`Page ${i+1}`), chars = document.createElement('div');
+    chars.textContent = `${p.reduce((n,l) => n + l.length, 0)} of ${width*height} characters`;
+    b.textContent = 'Copy';
+    b.onclick = () => copy(format([p], width), b);
+    left.append(b);
+    d.append(left, span(`${p.length} of ${height} rows`));
+    pre.textContent = Array.from({length:height}, (_,r) => (p[r] || '').padEnd(width)).join('\n');
+    const box = document.createElement('div'); box.style.cssText = 'width:max-content;max-width:100%;margin-bottom:8px';
+    pre.style.cssText = 'margin:2px 0;box-sizing:border-box;width:100%';
+    box.append(d, pre, chars);
+    return box;
+  }));
+}
+
+function save(){
+  if (!canSave) return;
+  try { localStorage.setItem(KEY, JSON.stringify(state)); $('status').textContent = 'Autosaved'; }
+  catch { $('status').textContent = 'Autosave failed: use Save to file'; }
+}
+
+// Room list with each room's items and exits nested under it
+function drawList(){
+  const button = (text, cls, onclick) =>
+    Object.assign(document.createElement('button'), {textContent:text, title:text, className:cls, onclick});
+  $('room').replaceChildren(...state.rooms.flatMap((r,i) => {
+    const open = id => () => { state.cur = i; update(); if (id) $(id).focus(); };
+    const child = (text, id, kind) => button(text, 'child ' + kind, open(id));
+    const main = button(r.name || '(unnamed)', 'room', open());
+    if (i === state.cur) main.setAttribute('aria-current', 'true');
+    return [
+      main,
+      ...[...parseItems(r.items).keys()].map(n => child(n, 'items', 'item')),
+      ...DIRS.filter(d => (r.exits[d] || '').trim()).map(d => child(d, 'x_' + d, 'exit'))
+    ];
+  }));
+}
+
+// Two-click confirmation: pop-up dialogs are blocked in some preview panels
+function confirmed(btn, question){
+  const key = question + state.cur;
+  clearTimeout(btn.timer);
+  btn.label ||= btn.textContent;
+  const reset = () => { btn.textContent = btn.label; btn.armed = null; };
+  if (btn.armed === key){ reset(); return true; }
+  btn.armed = key; btn.textContent = question;
+  btn.timer = setTimeout(reset, 3000);
+  return false;
+}
+
+// Put the current room and settings into the page
+function show(){
+  drawList();
+  $('name').value = room().name;
+  $('src').value = room().src;
+  $('items').value = room().items;
+  DIRS.forEach(d => $('x_' + d).value = room().exits[d] || '');
+  SETTINGS.forEach(k => { if (k in state.settings) $(k).value = state.settings[k]; });
+  shownToggles = '';
+  render();
+}
+
+function adopt(data){
+  if (!Array.isArray(data?.rooms) || !data.rooms.length) throw new Error('No rooms');
+  const rooms = data.rooms.map((r,i) => ({...newRoom('Room ' + (i+1)), ...r}));
+  state = {rooms, cur: rooms[data.cur] ? data.cur : 0, flags: data.flags || {}, inv: data.inv || {}, settings: data.settings || {}};
+}
+
+try {
+  const saved = localStorage.getItem(KEY);
+  if (saved) adopt(JSON.parse(saved));
+  else {   // carry over work from the earlier single-room version
+    const r = room(), on = JSON.parse(localStorage.getItem('advwrap-on') || '{}');
+    r.src = localStorage.getItem('advwrap') || '';
+    r.items = localStorage.getItem('advwrap-items') || '';
+    for (const [n,v] of Object.entries(on)) parseItems(r.items).has(n) ? r.off[n] = !v : state.flags[n] = v;
+  }
+} catch { canSave = false; $('status').textContent = 'Could not read saved work, so autosave is off'; }
+
+document.addEventListener('input', e => {
+  if (e.target.id === 'file') return;
+  room().name = $('name').value;
+  room().src = $('src').value;
+  room().items = $('items').value;
+  DIRS.forEach(d => room().exits[d] = $('x_' + d).value);
+  SETTINGS.forEach(k => state.settings[k] = $(k).value);
+  render(); drawList(); save();
+});
+const update = () => { show(); save(); };
+$('add').onclick = () => {
+  state.cur = state.rooms.push(newRoom('Room ' + (state.rooms.length+1))) - 1;
+  update(); $('name').select();
+};
+$('del').onclick = () => {
+  if (!confirmed($('del'), 'Click again to delete')) return;
+  state.rooms.splice(state.cur, 1);
+  if (!state.rooms.length) state.rooms.push(newRoom('Room 1'));
+  state.cur = 0; update();
+};
+$('save').onclick = () => {
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(new Blob([JSON.stringify(state, null, 2)], {type:'text/plain'}));
+  a.download = 'adventure.txt';
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+};
+$('load').onclick = () => { if (confirmed($('load'), 'Click again to replace all rooms')) $('file').click(); };
+$('file').onchange = async () => {
+  const f = $('file').files[0];
+  $('file').value = '';
+  if (!f) return;
+  try { adopt(JSON.parse(await f.text())); canSave = true; update(); }
+  catch { $('status').textContent = 'That file is not a saved adventure'; }
+};
+$('all').onclick = e => copy(format(pages, width), e.target);
+show();
+</script>
+</body>
+</html>
